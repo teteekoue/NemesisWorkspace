@@ -429,11 +429,17 @@ jobs:
           )
           if [ -n "$TAP" ]; then
             echo "Bouton de la feuille : $TAP"
+            # Le journal de la feuille, pour comprendre un refus.
+            $ADB logcat -c || true
             $ADB shell input tap $TAP
           else
             # Une feuille sans bouton lisible : on valide au clavier.
             $ADB shell input keyevent KEYCODE_ENTER
           fi
+          sleep 4
+          $ADB shell dumpsys window | grep -m1 mCurrentFocus || true
+          $ADB exec-out screencap -p > verification/apres-tap.png || true
+          $ADB logcat -d | grep -E "NemesisWorkspace|documentsui|DocumentsUI|AndroidRuntime" | tail -12 | cut -c1-200 || true
           WROTE=""
           for i in $(seq 1 15); do
             WROTE=$($ADB logcat -d | grep -F "enregistré :" | tail -1)
