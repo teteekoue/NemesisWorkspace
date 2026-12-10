@@ -78,12 +78,14 @@ class MainActivity : AppCompatActivity() {
     private val picked = AtomicReference<String?>(null)
     private val pendingSave = AtomicReference<CountDownLatch?>(null)
     private val saved = AtomicReference<String?>(null)
+    /** Le nom du fichier que la feuille en cours écrit, pour ne pas se tromper. */
 
     /* La feuille d'enregistrement garde le type du fichier demandé : un
        classeur reste un classeur, un PDF reste un PDF, et le nom proposé
        arrive avec son extension. Rien n'est figé au démarrage. */
     private var saveMime = "application/octet-stream"
     private var saveName = "Document"
+    private var saveReservedFor = ""
 
     /* Un export n'est pas le fichier de travail : écrire un PDF ou une copie
        ne doit pas détourner les sauvegardes suivantes vers cet export. */
@@ -761,45 +763,69 @@ class MainActivity : AppCompatActivity() {
 
     /**
      * Le dossier d'un document, écrit pour être lu et retrouvé : « Documents »,
-     * « Téléchargements », « Dossier de travail / Rapports ». Les dossiers que
-     * le système connaît portent leur nom ; un dossier choisi ailleurs est
-     * nommé par sa branche, à partir de son identifiant de document, que les
-     * fournisseurs d'Android partagent pour tout l'espace de stockage.
+     * « Téléchargements », « Dossier de travail / Rapports ».
+     *
+     * Les adresses d'Android portent un identifiant technique à la place du
+     * chemin — `document/primary%3ADocuments%2FRapport.docx`, ou
+     * `downloads/document/msf%3A1000000123`. Cet identifiant est traduit en
+     * dossiers lisibles ; quand le fournisseur n'en dit pas plus, son nom
+     * suffit.
      */
     private fun placeOf(uri: Uri): String {
-        val parts = uri.pathSegments.orEmpty()
+        val segments = uri.pathSegments.orEmpty()
+            .filter { it.isNotEmpty() }
+            // « document » et « tree » désignent le genre d'adresse, pas un dossier.
+            .dropWhile { it == "document" || it == "tree" || it == "root" }
         val name = displayName(uri).orEmpty()
-        val folders = if (name.isNotEmpty()) parts.dropLast(1) else parts
-        val at = folders.indexOfFirst { it == "primary" }
-        if (at >= 0) {
-            val tail = folders.drop(at + 1).filter { it.isNotEmpty() }
-            val root = (tail.firstOrNull() ?: "").lowercase()
-            return when (root) {
-                "" -> "Stockage interne"
-                "documents", "document" -> "Documents"
-                "download", "downloads", "téléchargements" ->
-                    if (tail.size == 1) "Téléchargements" else tail.drop(1).joinToString(" / ")
-                "dcim" -> "Appareil photo" + tail.drop(1).joinToString("") { " / $it" }
-                "pictures", "images" -> "Images" + tail.drop(1).joinToString("") { " / $it" }
-                "movies", "video" -> "Vidéos" + tail.drop(1).joinToString("") { " / $it" }
-                "music", "audio" -> "Audio" + tail.drop(1).joinToString("") { " / $it" }
-                else -> tail.joinToString(" / ")
+        // Le dernier segment porte le fichier lui-même quand il n'est pas nommé.
+        val identifiers = if (name.isNotEmpty() && segments.size > 1) segments.dropLast(1) else segments
+        val folders = identifiers
+            .flatMap { it.split('/') }
+            .filter { it.isNotBlank() && it != name }
+
+        // Un identifiant de stockage : « primary:Documents/Rapports ».
+        val volume = folders.firstOrNull()
+        if (volume != null && volume.contains(':')) {
+            val root = volume.substringBefore(':')
+            val branch = buildList {
+                addAll(volume.substringAfter(':').split('/').filter { it.isNotBlank() })
+                addAll(folders.drop(1))
             }
+            if (root == "primary") {
+                return readable(root = branch.firstOrNull(), branch = branch.drop(1))
+            }
+            val card = if (root.length <= 9 && root.any(Char::isDigit)) "Carte SD" else "Stockage"
+            return (listOf(card, "Stockage interne") + branch).joinToString(" / ")
         }
-        val providers = mapOf(
-            "com.android.externalstorage.documents" to "",
-            "com.android.providers.downloads.documents" to "Téléchargements",
+
+        val provider = uri.authority.orEmpty()
+        if (provider == "com.android.providers.downloads.documents") {
+            return (listOf("Téléchargements") + folders.filterNot { it.startsWith("msf") })
+                .joinToString(" / ")
+        }
+        val known = mapOf(
             "com.google.android.apps.docs.storage" to "Google Drive",
-            "com.microsoft.skydrive.content.StorageFileProvider" to "OneDrive",
-        )
-        val known = providers[uri.authority].orEmpty()
-        if (known.isNotEmpty()) {
-            val branch = folders.filter { it.isNotEmpty() && !it.matches(Regex("\\d+")) }
-            return (listOf(known) + branch).joinToString(" / ")
+        )[provider]
+        if (known != null) return (listOf(known) + folders).joinToString(" / ")
+        // Un fournisseur inconnu : ses dossiers, ou son nom.
+        return folders.lastOrNull()
+            ?: provider.split('.').getOrNull(1)?.replaceFirstChar { it.uppercase() }
+            ?: "Stockage"
+    }
+
+    /** Le nom d'un dossier racine de l'appareil, en clair. */
+    private fun readable(root: String?, branch: List<String>): String {
+        val base = when (root?.lowercase()) {
+            null, "" -> "Stockage interne"
+            "documents", "document" -> "Documents"
+            "download", "downloads" -> "Téléchargements"
+            "dcim" -> "Appareil photo"
+            "pictures", "images" -> "Images"
+            "movies", "video" -> "Vidéos"
+            "music", "audio" -> "Audio"
+            else -> root
         }
-        // Un fournisseur inconnu : son dernier dossier, ou son nom.
-        return folders.filter { it.isNotEmpty() && !it.matches(Regex("\\d+")) }.lastOrNull()
-            ?: (uri.authority?.split('.')?.getOrNull(1)?.replaceFirstChar { it.uppercase() } ?: "Stockage")
+        return (listOf(base) + branch).joinToString(" / ")
     }
 
     /** Le chemin lisible d'un fichier : son dossier, puis son nom. */
@@ -888,6 +914,7 @@ class MainActivity : AppCompatActivity() {
      */
     private fun askWhereToSave(name: String, mime: String, remember: Boolean = true) {
         saveRemembers = remember
+        saveReservedFor = name.trim().lowercase()
         saveName = name.ifBlank { "Document" }
         saveMime = mime.ifBlank { "application/octet-stream" }
         ui.post {
@@ -909,6 +936,15 @@ class MainActivity : AppCompatActivity() {
     /** L'adresse où écrire : celle choisie, ou celle du fichier déjà connu. */
     private fun deliverSave(uri: Uri?) {
         val latch = pendingSave.getAndSet(null) ?: return
+        // Une réponse qui arrive après coup pour une autre demande est ignorée :
+        // chaque sauvegarde reçoit l'adresse qu'elle a fait choisir.
+        val expected = saveReservedFor
+        if (expected.isEmpty() && uri != null) {
+            Log.i(TAG, "enregistrement : réponse inattendue, ignorée")
+            saved.set(null)
+            latch.countDown()
+            return
+        }
         if (uri == null) {
             // La feuille système a été refermée : rien n'est écrit, et
             // l'interface le sait.
@@ -920,6 +956,7 @@ class MainActivity : AppCompatActivity() {
         // d'enregistrement ne peut pas changer le sens de celle-ci.
         val remembers = saveRemembers
         val proposed = saveName
+        saveReservedFor = ""
         Thread {
             val answer = try {
                 val bytes = pendingBytes.get()
