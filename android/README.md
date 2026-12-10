@@ -92,22 +92,31 @@ démarrage : sans elles, l'écran resterait vide.
 
 ## Enregistrement des fichiers
 
-Un fichier ouvert depuis le stockage de l'appareil y est **réécrit** à chaque
-sauvegarde : c'est le fichier de la personne qui est mis à jour, pas seulement
-la copie rangée dans l'application. L'application retient l'adresse d'origine
-accordée par le sélecteur du système.
+La sauvegarde suit le geste d'Office, et l'application dit toujours où le
+fichier se trouve.
 
-- **Fichier ouvert depuis l'appareil** : la sauvegarde écrit à sa place, sans
-  rien demander.
-- **Nouveau fichier, ou « Enregistrer sous »** : la feuille de destination du
-  système s'ouvre, et le dossier choisi devient celui du fichier ensuite.
-- **Export vers un autre format** (PDF, CSV, TXT…) : même feuille, même
-  mémorisation, et chaque format retrouve son dossier de l'application
-  (classeurs, présentations, images, documents).
+- **Nouveau fichier, ou fichier sans emplacement** : la feuille de fichiers
+  d'Android s'ouvre — celle du système, avec vos dossiers, votre nom et votre
+  extension. Le fichier est écrit là où vous choisissez, et une note affiche
+  le chemin complet (« Enregistré : Documents/Rapport.docx »).
+- **Fichier déjà enregistré** : « Enregistrer » réécrit ce même fichier, sans
+  rien demander. L'emplacement est retenu d'une ouverture à l'autre, même
+  après la fermeture de l'application.
+- **« Enregistrer sous »** : la feuille s'ouvre toujours, et le nouveau choix
+  devient l'emplacement du fichier.
+- **Export (PDF, CSV, TXT, images…)** : la feuille s'ouvre pour choisir la
+  destination, mais l'export ne devient jamais le fichier de travail — la
+  sauvegarde suivante reste celle du document.
+- **Partager** : le fichier est enregistré puis envoyé par la feuille de
+  partage d'Android, avec les applications installées sur l'appareil
+  (courriel, messagerie, Drive, Bluetooth…).
 
-`src/shared/local-sdk.js` porte cette logique ; `MainActivity.saveToSource`,
-`saveFileAs` et `hasSource` sont les trois appels natifs qui l'accompagnent.
-Le test `.t/sauvegarde.mjs` vérifie le comportement, original simulé compris.
+`src/shared/local-sdk.js` porte cette logique ; `MainActivity.saveFile`,
+`saveFileAs`, `sourcePath` et `shareFile` sont les appels natifs qui
+l'accompagnent. Le test `.t/sauvegarde.mjs` (10/10) vérifie le comportement, et
+la construction rejoue le parcours complet sur un émulateur : la feuille
+s'ouvre, le fichier y est écrit, puis un second enregistrement après
+redémarrage réécrit le même fichier sans rouvrir la feuille.
 
 ## Dictée
 
