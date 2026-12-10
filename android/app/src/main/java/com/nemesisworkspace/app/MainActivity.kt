@@ -782,6 +782,9 @@ class MainActivity : AppCompatActivity() {
         val folders = identifiers
             .flatMap { it.split('/') }
             .filter { it.isNotBlank() && it != name }
+            // Un numéro est l'identifiant interne du fournisseur, jamais un
+            // dossier que la personne reconnaîtrait.
+            .filterNot { it.all(Char::isDigit) }
 
         // Un identifiant de stockage : « primary:Documents/Rapports ».
         val volume = folders.firstOrNull()
@@ -1116,10 +1119,13 @@ class MainActivity : AppCompatActivity() {
             if (!args.optBoolean("choose", false)) {
                 val existing = writeBack(name, bytes)
                 if (existing != null) {
+                    val place = pathOf(existing)
+                    Log.i(TAG, "réécrit : $place")
+                    ui.post { toast("Enregistré : $place") }
                     return JSONObject()
                         .put("linked", true)
                         .put("name", displayName(existing) ?: name)
-                        .put("location", pathOf(existing))
+                        .put("location", place)
                         .toString()
                 }
             }

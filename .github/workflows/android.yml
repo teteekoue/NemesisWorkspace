@@ -441,11 +441,39 @@ jobs:
           $ADB exec-out screencap -p > verification/apres-tap.png || true
           $ADB logcat -d | grep -E "NemesisWorkspace|documentsui|DocumentsUI|AndroidRuntime" | tail -12 | cut -c1-200 || true
           WROTE=""
-          for i in $(seq 1 15); do
+          for i in $(seq 1 10); do
             WROTE=$($ADB logcat -d | grep -F "enregistré :" | tail -1)
             [ -n "$WROTE" ] && break
             sleep 3
           done
+          if [ -z "$WROTE" ]; then
+            # La feuille finit toujours par être prête : un second appui.
+            $ADB shell uiautomator dump /sdcard/feuille.xml >/dev/null 2>&1 || true
+            $ADB shell cat /sdcard/feuille.xml > verification/feuille.xml 2>/dev/null || true
+            TAP=$(python3 - <<'PYEOF'
+            import re
+            try:
+                xml = open('verification/feuille.xml', encoding='utf-8', errors='replace').read()
+            except OSError:
+                xml = ''
+            for node in re.findall(r'<node[^>]*>', xml):
+                text = re.search(r'text="([^"]*)"', node)
+                label = (text.group(1) if text else '').strip().lower()
+                if label in ('save', 'enregistrer', 'ok', 'save as', 'enregistrer sous'):
+                    bounds = re.search(r'bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', node)
+                    if bounds:
+                        x1, y1, x2, y2 = map(int, bounds.groups())
+                        print((x1 + x2) // 2, (y1 + y2) // 2)
+                        break
+            PYEOF
+            )
+            [ -n "$TAP" ] && $ADB shell input tap $TAP || $ADB shell input keyevent KEYCODE_ENTER
+            for i in $(seq 1 10); do
+              WROTE=$($ADB logcat -d | grep -F "enregistré :" | tail -1)
+              [ -n "$WROTE" ] && break
+              sleep 3
+            done
+          fi
           echo "$WROTE"
           case "$WROTE" in
             */*) echo "::notice::Le fichier est écrit par la feuille d'Android, avec son dossier." ;;
@@ -453,11 +481,25 @@ jobs:
           esac
           $ADB exec-out screencap -p > verification/enregistre.png || true
           $ADB logcat -d | grep -F "autotest :" | tail -2
-          # Et le même fichier se réécrit ensuite sans rouvrir la feuille.
+          # Et le même fichier se réécrit ensuite, sans rouvrir la feuille :
+          # c'est le geste d'Office, et le chemin reste celui déjà choisi.
+          $ADB logcat -c || true
           $ADB shell am start -n com.nemesisworkspace.app/.MainActivity \
             --ez nemesis-selftest true >/dev/null || true
-          sleep 6
-          $ADB logcat -d | grep -F "enregistré :" | tail -2
+          REWRITE=""
+          for i in $(seq 1 12); do
+            REWRITE=$($ADB logcat -d | grep -F "réécrit :" | tail -1)
+            [ -n "$REWRITE" ] && break
+            sleep 3
+          done
+          echo "$REWRITE"
+          [ -n "$REWRITE" ] || fail "un fichier déjà enregistré ne se réécrit pas sur place"
+          FOCUS_AFTER=$($ADB shell dumpsys window | grep -m1 mCurrentFocus || true)
+          echo "$FOCUS_AFTER"
+          case "$FOCUS_AFTER" in
+            *documentsui*|*DocumentsUI*) fail "la feuille s'est rouverte pour un fichier déjà enregistré" ;;
+          esac
+          echo "::notice::Un fichier déjà enregistré se réécrit sur place, sans rouvrir la feuille."
           $ADB shell input keyevent KEYCODE_BACK || true
           sleep 3
 
