@@ -346,8 +346,10 @@ jobs:
           else
             fail "le processus de l'application n'est pas actif"
           fi
-          $ADB logcat -d -s AndroidRuntime:E chromium:E NemesisWorkspace:* > verification/logcat.txt || true
-          if grep -q "FATAL EXCEPTION" verification/logcat.txt; then
+          $ADB logcat -d | grep -E "AndroidRuntime|chromium|NemesisWorkspace" > verification/logcat.txt || true
+          # Seul un plantage de notre application compte : le système de
+          # l'émulateur peut lui-même en signaler un, sans rapport avec elle.
+          if grep -A 3 "FATAL EXCEPTION" verification/logcat.txt | grep -q "com.nemesisworkspace.app"; then
             cat verification/logcat.txt
             fail "l'application a planté"
           fi
