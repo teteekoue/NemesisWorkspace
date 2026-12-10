@@ -1,4 +1,5 @@
 import { cleanName, MIME, validateImportSize } from "./model.js";
+import { isNative, exportDeviceFile, hasSourceFile, savedPathOf } from "../../shared/bridge.js";
 export const FOLDER = "Presentations";
 const sdk = () => {
   if (!globalThis.puter)
@@ -200,6 +201,11 @@ export async function saveFileAs(blob, suggestedName) {
 // the person chooses in Puter's Save dialog. Elsewhere they go to the app's
 // Presentations folder, a relative path the SDK keeps under the app's data.
 export const asksWhereToSave = () => isApp() && canSaveFiles();
+// Une présentation qui a déjà un emplacement sur l'appareil s'écrit chez elle,
+// à chaque sauvegarde ; seule une présentation sans emplacement fait choisir
+// où la mettre.
+export const fileHasPlace = (name) => hasSourceFile(name);
+export const placeOf = (name) => savedPathOf(name);
 // Puter's Save dialog never answers when the desktop fails to write the file.
 // A save made while one is open waits for that one, under the same `key`,
 // rather than opening another; once the app has the focus back (the desktop
@@ -277,6 +283,16 @@ export async function download(bytes, name) {
 // desktop too (its app frames allow downloads): exporting is the reverse of
 // importing from this device, and Save is what puts a file in Puter.
 export async function downloadBlob(blob, filename) {
+  // Dans l'application installée, l'export ouvre la feuille de destination
+  // d'Android : la personne choisit le dossier et le nom.
+  if (isNative()) {
+    const bytes = new Uint8Array(await blob.arrayBuffer());
+    return exportDeviceFile({
+      name: filename,
+      bytes,
+      mime: blob.type || "application/octet-stream",
+    }).catch(() => null);
+  }
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
   a.href = url;

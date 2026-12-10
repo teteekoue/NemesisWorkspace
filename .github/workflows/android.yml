@@ -38,8 +38,8 @@ concurrency:
 env:
   NODE_VERSION: '22'
   JAVA_VERSION: '17'
-  VERSION_NAME: ${{ github.event.inputs.versionName || '1.0.2' }}
-  VERSION_CODE: ${{ github.event.inputs.versionCode || '3' }}
+  VERSION_NAME: ${{ github.event.inputs.versionName || '1.0.3' }}
+  VERSION_CODE: ${{ github.event.inputs.versionCode || '4' }}
 
 jobs:
   build:
@@ -389,7 +389,75 @@ jobs:
           $ADB logcat -d | grep -F "interface prête" | tail -1 | cut -c1-200
           echo "::notice::Depuis la liste, le retour ramène à l'accueil de l'espace."
 
+          # 1 bis) Enregistrer : la feuille de fichiers d'Android s'ouvre, et
+          # le fichier y est écrit. L'autotest suit le chemin exact d'un
+          # « Enregistrer » ; le bouton Enregistrer de la feuille est tapé
+          # comme le ferait une personne. Rien n'est simulé.
+          $ADB shell am start -n com.nemesisworkspace.app/.MainActivity \
+            --ez nemesis-selftest true >/dev/null || fail "autotest : lancement impossible"
+          SHEET=""
+          for i in $(seq 1 20); do
+            FOCUS_SHEET=$($ADB shell dumpsys window | grep -m1 mCurrentFocus || true)
+            case "$FOCUS_SHEET" in
+              *documentsui*|*DocumentsUI*) SHEET="$FOCUS_SHEET"; break ;;
+            esac
+            sleep 2
+          done
+          echo "$FOCUS_SHEET"
+          [ -n "$SHEET" ] || fail "Enregistrer n'a pas ouvert la fenêtre de fichiers d'Android"
+          echo "::notice::Enregistrer ouvre la fenêtre de fichiers d'Android."
+          $ADB exec-out screencap -p > verification/feuille-enregistrement.png || true
+          # Le bouton de confirmation de la feuille, dans la langue du système.
+          $ADB shell uiautomator dump /sdcard/feuille.xml >/dev/null 2>&1 || true
+          $ADB shell cat /sdcard/feuille.xml > verification/feuille.xml 2>/dev/null || true
+          TAP=$(python3 - <<'PYEOF'
+          import re
+          try:
+              xml = open('verification/feuille.xml', encoding='utf-8', errors='replace').read()
+          except OSError:
+              xml = ''
+          for node in re.findall(r'<node[^>]*>', xml):
+              text = re.search(r'text="([^"]*)"', node)
+              label = (text.group(1) if text else '').strip().lower()
+              if label in ('save', 'enregistrer', 'ok', 'save as', 'enregistrer sous'):
+                  bounds = re.search(r'bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', node)
+                  if bounds:
+                      x1, y1, x2, y2 = map(int, bounds.groups())
+                      print((x1 + x2) // 2, (y1 + y2) // 2)
+                      break
+          PYEOF
+          )
+          if [ -n "$TAP" ]; then
+            echo "Bouton de la feuille : $TAP"
+            $ADB shell input tap $TAP
+          else
+            # Une feuille sans bouton lisible : on valide au clavier.
+            $ADB shell input keyevent KEYCODE_ENTER
+          fi
+          WROTE=""
+          for i in $(seq 1 15); do
+            WROTE=$($ADB logcat -d | grep -F "enregistré :" | tail -1)
+            [ -n "$WROTE" ] && break
+            sleep 3
+          done
+          echo "$WROTE"
+          case "$WROTE" in
+            */*) echo "::notice::Le fichier est écrit par la feuille d'Android, avec son dossier." ;;
+            *) fail "la feuille d'Android n'a pas écrit le fichier" ;;
+          esac
+          $ADB exec-out screencap -p > verification/enregistre.png || true
+          $ADB logcat -d | grep -F "autotest :" | tail -2
+          # Et le même fichier se réécrit ensuite sans rouvrir la feuille.
+          $ADB shell am start -n com.nemesisworkspace.app/.MainActivity \
+            --ez nemesis-selftest true >/dev/null || true
+          sleep 6
+          $ADB logcat -d | grep -F "enregistré :" | tail -2
+          $ADB shell input keyevent KEYCODE_BACK || true
+          sleep 3
+
           # 2) Depuis l'accueil : le retour quitte l'application.
+          $ADB shell am start -n com.nemesisworkspace.app/.MainActivity >/dev/null || true
+          sleep 10
           $ADB shell input keyevent KEYCODE_BACK
           sleep 5
           FOCUS=$($ADB shell dumpsys window | grep -m1 mCurrentFocus || true)

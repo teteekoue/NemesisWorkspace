@@ -79,6 +79,16 @@ class MainActivity : AppCompatActivity() {
     private val pendingSave = AtomicReference<CountDownLatch?>(null)
     private val saved = AtomicReference<String?>(null)
 
+    /* La feuille d'enregistrement garde le type du fichier demandé : un
+       classeur reste un classeur, un PDF reste un PDF, et le nom proposé
+       arrive avec son extension. Rien n'est figé au démarrage. */
+    private var saveMime = "application/octet-stream"
+    private var saveName = "Document"
+
+    /* Un export n'est pas le fichier de travail : écrire un PDF ou une copie
+       ne doit pas détourner les sauvegardes suivantes vers cet export. */
+    private var saveRemembers = true
+
     /**
      * Le fichier d'origine de chaque fichier importé, quand il a été choisi
      * dans l'interface système et que l'application peut le réécrire.
@@ -88,9 +98,6 @@ class MainActivity : AppCompatActivity() {
      * La clé est le nom du fichier importé, la valeur son adresse d'origine.
      */
     private val sourceUris = java.util.concurrent.ConcurrentHashMap<String, Uri>()
-    private val pendingSaveAs = AtomicReference<CountDownLatch?>(null)
-    private val savedAs = AtomicReference<String?>(null)
-    private val pendingSaveName = AtomicReference<String?>(null)
 
     private lateinit var assetLoader: WebViewAssetLoader
 
@@ -111,16 +118,15 @@ class MainActivity : AppCompatActivity() {
         deliverPick(uris ?: emptyList())
     }
 
-    private val createDocument = registerForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
-        deliverSave(uri)
-    }
-
     /**
-     * « Enregistrer sous » : le système demande où écrire, et l'adresse
-     * choisie devient celle du fichier, pour les sauvegardes suivantes.
+     * La feuille de destination du système. Elle rend l'adresse du fichier
+     * choisi, ou null quand elle est refermée : c'est là que la personne voit
+     * ses dossiers et décide où son document vivra.
      */
-    private val createDocumentAs = registerForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
-        deliverSaveAs(uri)
+    private val createDocument = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult(),
+    ) { result ->
+        deliverSave(chosenFile(result.resultCode, result.data))
     }
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
@@ -170,6 +176,11 @@ class MainActivity : AppCompatActivity() {
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() = backOrExit()
         })
+
+        // Le seul chemin vers l'autotest : une intention de la construction.
+        if (intent?.getBooleanExtra("nemesis-selftest", false) == true) {
+            ui.postDelayed({ runSaveSelfTest() }, 8000)
+        }
     }
 
     /* ------------------------------------------------------------------ */
@@ -402,6 +413,11 @@ class MainActivity : AppCompatActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         // Un second document ouvert pendant que l'application tourne.
+        // Une relance de l'autotest sur une application déjà ouverte.
+        if (intent?.getBooleanExtra("nemesis-selftest", false) == true) {
+            ui.postDelayed({ runSaveSelfTest() }, 1200)
+            return
+        }
         pendingIncoming = readIntent(intent) ?: return
         incomingDelivered = false
         if (::web.isInitialized) deliverIncoming()
@@ -638,7 +654,38 @@ class MainActivity : AppCompatActivity() {
         ui.post { web.evaluateJavascript(script, null) }
     }
 
-    /** Ce que l'interface doit savoir pour parler d'elle-même. */
+    /**
+     * Autotest de l'enregistrement, pour la construction de l'application.
+     *
+     * Il ne s'exécute que si l'intention porte `nemesis-selftest` : jamais
+     * pendant un usage normal. Il suit exactement le chemin d'un
+     * « Enregistrer » — la feuille de fichiers du système s'ouvre, le fichier
+     * y est écrit — et le journal dit ce qui s'est passé, ce que la
+     * construction vérifie sur l'émulateur.
+     */
+    private fun runSaveSelfTest() {
+        Thread {
+            Log.i(TAG, "autotest : enregistrement d'un fichier neuf")
+            val answer = Host().saveFile(
+                JSONObject()
+                    .put("name", "Nemesis autotest.docx")
+                    .put("mime", mimeOf("autotest.docx"))
+                    .put("bytes", Base64.encodeToString("autotest".toByteArray(), Base64.NO_WRAP))
+                    .toString(),
+            )
+            Log.i(TAG, "autotest : réponse $answer")
+            val share = Host().shareFile(
+                JSONObject()
+                    .put("name", "Nemesis autotest.txt")
+                    .put("mime", "text/plain")
+                    .put("bytes", Base64.encodeToString("partage".toByteArray(), Base64.NO_WRAP))
+                    .toString(),
+            )
+            Log.i(TAG, "autotest : partage $share")
+        }.start()
+    }
+
+    /** Ce que l'interface doit savoir pour parler d'elle-même. */    /** Ce que l'interface doit savoir pour parler d'elle-même. */
     private fun speak(event: String) {
         ui.post {
             web.evaluateJavascript("window.__nemesisDictationState&&window.__nemesisDictationState('$event');", null)
@@ -688,6 +735,7 @@ class MainActivity : AppCompatActivity() {
                 // Le fichier d'origine reste lié à sa copie : une sauvegarde
                 // réécrira ce fichier-là, pas seulement la copie interne.
                 sourceUris[sourceKey(name)] = uri
+                rememberPlace(name, uri)
                 files.put(
                     JSONObject()
                         .put("name", name)
@@ -707,18 +755,107 @@ class MainActivity : AppCompatActivity() {
      */
     private fun sourceKey(name: String): String = name.trim().lowercase()
 
+    /* ------------------------------------------------------------------ */
+    /* Où vivent les fichiers, et comment le dire                          */
+    /* ------------------------------------------------------------------ */
+
     /**
-     * Le fichier d'origine d'un nom donné, s'il a été importé depuis le
-     * stockage de l'appareil et reste réinscriptible.
+     * Le dossier d'un document, écrit pour être lu et retrouvé : « Documents »,
+     * « Téléchargements », « Dossier de travail / Rapports ». Les dossiers que
+     * le système connaît portent leur nom ; un dossier choisi ailleurs est
+     * nommé par sa branche, à partir de son identifiant de document, que les
+     * fournisseurs d'Android partagent pour tout l'espace de stockage.
+     */
+    private fun placeOf(uri: Uri): String {
+        val parts = uri.pathSegments.orEmpty()
+        val name = displayName(uri).orEmpty()
+        val folders = if (name.isNotEmpty()) parts.dropLast(1) else parts
+        val at = folders.indexOfFirst { it == "primary" }
+        if (at >= 0) {
+            val tail = folders.drop(at + 1).filter { it.isNotEmpty() }
+            val root = (tail.firstOrNull() ?: "").lowercase()
+            return when (root) {
+                "" -> "Stockage interne"
+                "documents", "document" -> "Documents"
+                "download", "downloads", "téléchargements" ->
+                    if (tail.size == 1) "Téléchargements" else tail.drop(1).joinToString(" / ")
+                "dcim" -> "Appareil photo" + tail.drop(1).joinToString("") { " / $it" }
+                "pictures", "images" -> "Images" + tail.drop(1).joinToString("") { " / $it" }
+                "movies", "video" -> "Vidéos" + tail.drop(1).joinToString("") { " / $it" }
+                "music", "audio" -> "Audio" + tail.drop(1).joinToString("") { " / $it" }
+                else -> tail.joinToString(" / ")
+            }
+        }
+        val providers = mapOf(
+            "com.android.externalstorage.documents" to "",
+            "com.android.providers.downloads.documents" to "Téléchargements",
+            "com.google.android.apps.docs.storage" to "Google Drive",
+            "com.microsoft.skydrive.content.StorageFileProvider" to "OneDrive",
+        )
+        val known = providers[uri.authority].orEmpty()
+        if (known.isNotEmpty()) {
+            val branch = folders.filter { it.isNotEmpty() && !it.matches(Regex("\\d+")) }
+            return (listOf(known) + branch).joinToString(" / ")
+        }
+        // Un fournisseur inconnu : son dernier dossier, ou son nom.
+        return folders.filter { it.isNotEmpty() && !it.matches(Regex("\\d+")) }.lastOrNull()
+            ?: (uri.authority?.split('.')?.getOrNull(1)?.replaceFirstChar { it.uppercase() } ?: "Stockage")
+    }
+
+    /** Le chemin lisible d'un fichier : son dossier, puis son nom. */
+    private fun pathOf(uri: Uri): String {
+        val name = displayName(uri) ?: defaultName(uri)
+        val place = placeOf(uri)
+        return if (place.isBlank()) name else "$place/$name"
+    }
+
+    /**
+     * Les fichiers déjà enregistrés par cette application : leur nom vers leur
+     * adresse, gardée d'une ouverture à l'autre. Sans cela, un document rouvert
+     * depuis l'accueil ne savait plus où il avait été enregistré et demandait
+     * un nouvel emplacement à chaque fois.
+     */
+    private val savedPlaces by lazy {
+        getSharedPreferences("enregistrements", MODE_PRIVATE)
+    }
+
+    private fun rememberPlace(name: String, uri: Uri) {
+        runCatching {
+            val editor = savedPlaces.edit()
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                // L'autorisation d'écrire dans ce document survit au redémarrage.
+                contentResolver.takePersistableUriPermission(
+                    uri,
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION,
+                )
+            }
+            editor.putString(sourceKey(name), uri.toString())
+            // Le nom seul des fichiers que l'interface connaît, pour retrouver.
+            editor.putString("nom:${sourceKey(name)}", name)
+            editor.apply()
+        }
+    }
+
+    private fun knownPlace(name: String): Uri? {
+        val saved = savedPlaces.getString(sourceKey(name), null) ?: return null
+        val uri = runCatching { Uri.parse(saved) }.getOrNull() ?: return null
+        sourceUris[sourceKey(name)] = uri
+        return uri
+    }
+
+    /**
+     * L'adresse d'un fichier déjà enregistré, s'il existe encore. Le contenu
+     * est vérifié ouvert : une adresse morte — fichier supprimé, autorisation
+     * retirée — rend null, et l'interface redemande alors où enregistrer.
      */
     private fun sourceUriFor(name: String): Uri? {
-        val uri = sourceUris[sourceKey(name)] ?: return null
+        val uri = sourceUris[sourceKey(name)] ?: knownPlace(name) ?: return null
         return try {
             contentResolver.openOutputStream(uri, "wt")?.close()
             uri
         } catch (error: Exception) {
-            // Le fournisseur ne l'accorde plus : la copie interne reste la
-            // seule destination, et l'interface le sait.
+            sourceUris.remove(sourceKey(name))
+            savedPlaces.edit().remove(sourceKey(name)).apply()
             null
         }
     }
@@ -738,64 +875,77 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun deliverSaveAs(uri: Uri?) {
-        val latch = pendingSaveAs.getAndSet(null)
-        if (latch == null) return
-        val name = pendingSaveName.getAndSet(null).orEmpty()
+    /** L'adresse choisie dans la feuille du système, ou null si elle est fermée. */
+    private fun chosenFile(resultCode: Int, data: Intent?): Uri? {
+        if (resultCode != android.app.Activity.RESULT_OK) return null
+        return data?.data
+    }
+
+    /**
+     * Ouvre la feuille de destination du système, en proposant le nom, le type
+     * et donc l'extension du fichier. C'est le geste d'Office : on voit ses
+     * dossiers, on choisit, et le fichier y est écrit.
+     */
+    private fun askWhereToSave(name: String, mime: String, remember: Boolean = true) {
+        saveRemembers = remember
+        saveName = name.ifBlank { "Document" }
+        saveMime = mime.ifBlank { "application/octet-stream" }
+        ui.post {
+            val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+                addCategory(Intent.CATEGORY_OPENABLE)
+                type = saveMime
+                putExtra(Intent.EXTRA_TITLE, saveName)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            try {
+                createDocument.launch(intent)
+            } catch (error: Exception) {
+                Log.w(TAG, "aucune feuille d'enregistrement : ${error.message}")
+                deliverSave(null)
+            }
+        }
+    }
+
+    /** L'adresse où écrire : celle choisie, ou celle du fichier déjà connu. */
+    private fun deliverSave(uri: Uri?) {
+        val latch = pendingSave.getAndSet(null) ?: return
         if (uri == null) {
-            savedAs.set(null)
+            // La feuille système a été refermée : rien n'est écrit, et
+            // l'interface le sait.
+            saved.set(null)
             latch.countDown()
             return
         }
+        // Le choix de la personne est lu ici, une fois : une autre demande
+        // d'enregistrement ne peut pas changer le sens de celle-ci.
+        val remembers = saveRemembers
+        val proposed = saveName
         Thread {
             val answer = try {
                 val bytes = pendingBytes.get()
                 contentResolver.openOutputStream(uri, "wt")?.use { out ->
                     out.write(bytes)
                     out.flush()
+                } ?: throw IllegalStateException("écriture refusée")
+                val written = displayName(uri) ?: proposed
+                // Ce qui vient d'être écrit devient le fichier de ce nom : les
+                // sauvegardes suivantes y retournent, sans redemander. Un
+                // export, lui, ne devient pas le fichier de travail.
+                if (remembers) {
+                    sourceUris[sourceKey(written)] = uri
+                    rememberPlace(written, uri)
                 }
-                // Le fichier choisi devient l'original de ce nom : les
-                // sauvegardes suivantes l'écrivent là, sans rien demander.
-                sourceUris[sourceKey(displayName(uri) ?: name)] = uri
-                JSONObject()
-                    .put("name", displayName(uri) ?: name)
-                    .put("location", displayName(uri) ?: "Documents")
-                    .put("linked", true)
-                    .toString()
-            } catch (error: Exception) {
-                Log.w(TAG, "enregistrement sous refusé : ${error.message}")
-                null
-            }
-            pendingBytes.set(ByteArray(0))
-            savedAs.set(answer)
-            latch.countDown()
-        }.start()
-    }
-
-    private fun deliverSave(uri: Uri?) {
-        val latch = pendingSave.getAndSet(null)
-        if (latch == null) return
-        if (uri == null) {
-            // La feuille système a été fermée : le fichier reste dans
-            // l'application, et l'interface le sait.
-            saved.set(null)
-            latch.countDown()
-            return
-        }
-        Thread {
-            val answer = try {
-                val bytes = pendingBytes.get()
-                contentResolver.openOutputStream(uri)?.use { out -> out.write(bytes) }
-                val written = displayName(uri) ?: "document"
-                // Ce qui vient d'être écrit à la main devient l'original de
-                // ce nom : les sauvegardes suivantes y retournent.
-                sourceUris[sourceKey(written)] = uri
+                val path = pathOf(uri)
+                Log.i(TAG, "enregistré : $path")
+                val note = if (remembers) "Enregistré : $path" else "Exporté : $path"
+                ui.post { toast(note) }
                 JSONObject()
                     .put("name", written)
-                    .put("location", written)
+                    .put("location", path)
                     .put("linked", true)
                     .toString()
             } catch (error: Exception) {
+                Log.w(TAG, "enregistrement impossible : ${error.message}")
                 null
             }
             pendingBytes.set(ByteArray(0))
@@ -803,6 +953,9 @@ class MainActivity : AppCompatActivity() {
             latch.countDown()
         }.start()
     }
+
+    /** « Enregistrer sous » : écrire à l'adresse choisie, ou la demander. */
+    private fun deliverSaveAs(uri: Uri?) = deliverSave(uri)
 
     private val pendingBytes = AtomicReference<ByteArray>(ByteArray(0))
 
@@ -903,31 +1056,44 @@ class MainActivity : AppCompatActivity() {
             return picked.getAndSet(null) ?: "[]"
         }
 
+        /**
+         * Enregistrer, à la manière d'Office.
+         *
+         * 1. Un fichier qui a déjà un emplacement y est réécrit : c'est le même
+         *    fichier, mis à jour.
+         * 2. Un fichier sans emplacement — nouveau, ou rouvert depuis
+         *    l'accueil — fait ouvrir la feuille du système : ses dossiers, son
+         *    nom, son extension. L'adresse choisie est retenue.
+         * 3. La réponse donne le chemin lisible, que l'interface affiche : on
+         *    sait toujours où le fichier se trouve.
+         */
         @JavascriptInterface
         fun saveFile(json: String): String {
             val args = runCatching { JSONObject(json) }.getOrDefault(JSONObject())
             val name = args.optString("name").ifBlank { "Document" }
+            val mime = args.optString("mime").ifBlank { mimeOf(name) }
+            val remember = args.optBoolean("remember", true)
             val bytes = runCatching { Base64.decode(args.optString("bytes"), Base64.DEFAULT) }
                 .getOrDefault(ByteArray(0))
+            // Déjà enregistré : on réécrit ce fichier-là, sans rien demander.
+            if (!args.optBoolean("choose", false)) {
+                val existing = writeBack(name, bytes)
+                if (existing != null) {
+                    return JSONObject()
+                        .put("linked", true)
+                        .put("name", displayName(existing) ?: name)
+                        .put("location", pathOf(existing))
+                        .toString()
+                }
+            }
             pendingBytes.set(bytes)
             val latch = CountDownLatch(1)
             saved.set(null)
             pendingSave.set(latch)
-            ui.post {
-                try {
-                    createDocument.launch(name)
-                } catch (error: Exception) {
-                    deliverSave(null)
-                }
-            }
+            askWhereToSave(name, mime)
             latch.await(5, TimeUnit.MINUTES)
             pendingSave.compareAndSet(latch, null)
-            // La réponse décrit le fichier rangé dans l'application ; la copie
-            // sur l'appareil, si elle a eu lieu, est signalée par `location`.
-            val copy = saved.getAndSet(null)
-            val answer = if (copy != null) JSONObject(copy) else JSONObject()
-            if (!answer.has("name")) answer.put("name", name)
-            return answer.toString()
+            return saved.getAndSet(null) ?: JSONObject().put("linked", false).put("name", name).toString()
         }
 
         /**
@@ -953,43 +1119,49 @@ class MainActivity : AppCompatActivity() {
         }
 
         /**
-         * « Enregistrer sous » : la feuille de destination du système s'ouvre,
-         * et le dossier choisi reste celui du fichier ensuite.
+         * « Enregistrer sous » : la feuille du système s'ouvre toujours, et le
+         * fichier est écrit à l'endroit choisi. C'est ainsi qu'on enregistre
+         * une copie, ou qu'on décide d'un autre emplacement.
          */
         @JavascriptInterface
-        fun saveFileAs(uri: String, json: String): String {
+        fun saveFileAs(@Suppress("UNUSED_PARAMETER") uri: String, json: String): String {
             val args = runCatching { JSONObject(json) }.getOrDefault(JSONObject())
             val name = args.optString("name").ifBlank { "Document" }
+            val mime = args.optString("mime").ifBlank { mimeOf(name) }
             val bytes = runCatching { Base64.decode(args.optString("bytes"), Base64.DEFAULT) }
                 .getOrDefault(ByteArray(0))
-            // L'original du nom est réécrit ; sans original, la feuille de
-            // destination du système s'ouvre et le dossier choisi reste
-            // attaché au fichier pour les sauvegardes suivantes.
-            if (uri.isNotBlank()) {
-                val back = writeBack(uri, bytes)
-                if (back != null) {
-                    return JSONObject()
-                        .put("linked", true)
-                        .put("name", displayName(back) ?: name)
-                        .put("location", displayName(back) ?: name)
-                        .toString()
-                }
-            }
             pendingBytes.set(bytes)
-            pendingSaveName.set(name)
             val latch = CountDownLatch(1)
-            savedAs.set(null)
-            pendingSaveAs.set(latch)
-            ui.post {
-                try {
-                    createDocumentAs.launch(name)
-                } catch (error: Exception) {
-                    deliverSaveAs(null)
-                }
-            }
+            saved.set(null)
+            pendingSave.set(latch)
+            askWhereToSave(name, mime)
             latch.await(5, TimeUnit.MINUTES)
-            pendingSaveAs.compareAndSet(latch, null)
-            return savedAs.getAndSet(null) ?: JSONObject().put("linked", false).toString()
+            pendingSave.compareAndSet(latch, null)
+            return saved.getAndSet(null) ?: JSONObject().put("linked", false).put("name", name).toString()
+        }
+
+        /** Le chemin lisible d'un fichier déjà enregistré, ou "" s'il n'en a pas. */
+        @JavascriptInterface
+        fun sourcePath(name: String): String {
+            val uri = sourceUris[sourceKey(name)] ?: knownPlace(name) ?: return ""
+            return pathOf(uri)
+        }
+
+        /**
+         * Les fichiers de l'application dont l'emplacement est connu : leur nom
+         * et leur chemin, pour que l'accueil dise où ils se trouvent.
+         */
+        @JavascriptInterface
+        fun savedFiles(): String {
+            val all = savedPlaces.all
+            val answer = JSONArray()
+            for ((key, value) in all) {
+                if (key.startsWith("nom:") || value !is String) continue
+                val name = all["nom:$key"] as? String ?: continue
+                val uri = runCatching { Uri.parse(value as String) }.getOrNull() ?: continue
+                answer.put(JSONObject().put("name", name).put("location", pathOf(uri)))
+            }
+            return answer.toString()
         }
 
         /** Commencer à dicter, dans la langue de la personne. */
@@ -1024,11 +1196,16 @@ class MainActivity : AppCompatActivity() {
         @JavascriptInterface
         fun hasSource(name: String): Boolean = sourceUriFor(name) != null
 
+        /**
+         * Partager : la feuille de partage d'Android s'ouvre avec le fichier,
+         * et la personne l'envoie par l'application de son choix — courriel,
+         * messagerie, Drive, Bluetooth. Rien ne quitte l'appareil sans ce geste.
+         */
         @JavascriptInterface
         fun shareFile(json: String): String {
             val args = runCatching { JSONObject(json) }.getOrDefault(JSONObject())
             val name = args.optString("name").ifBlank { "Document" }
-            val mime = args.optString("mime").ifBlank { "application/octet-stream" }
+            val mime = args.optString("mime").ifBlank { mimeOf(name) }
             val bytes = runCatching { Base64.decode(args.optString("bytes"), Base64.DEFAULT) }
                 .getOrDefault(ByteArray(0))
             return try {
@@ -1039,9 +1216,16 @@ class MainActivity : AppCompatActivity() {
                 val send = Intent(Intent.ACTION_SEND).apply {
                     type = mime
                     putExtra(Intent.EXTRA_STREAM, uri)
+                    putExtra(Intent.EXTRA_TITLE, name)
                     addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                 }
-                ui.post { startActivity(Intent.createChooser(send, name)) }
+                ui.post {
+                    try {
+                        startActivity(Intent.createChooser(send, "Partager « $name »"))
+                    } catch (error: ActivityNotFoundException) {
+                        toast("Aucune application pour partager ce fichier")
+                    }
+                }
                 JSONObject().put("shared", true).toString()
             } catch (error: Exception) {
                 JSONObject().put("shared", false).toString()

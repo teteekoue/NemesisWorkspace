@@ -152,15 +152,23 @@ export async function pickDeviceFiles({ accept = [], multiple = true } = {}) {
  * choisi sur ordinateur).
  * @returns {Promise<{name: string, location?: string}|null>}
  */
-export async function saveDeviceFile({ name, bytes, mime }) {
+export async function saveDeviceFile({ name, bytes, mime, choose = false, remember = true }) {
   const native = host();
   const payload = { name, mime: mime || 'application/octet-stream' };
   if (native?.saveFile) {
     const result = safeJson(
-      await native.saveFile(JSON.stringify({ ...payload, bytes: bytesToBase64(bytes) })),
+      await native.saveFile(
+        JSON.stringify({
+          ...payload,
+          choose: !!choose,
+          remember: remember !== false,
+          bytes: bytesToBase64(bytes),
+        }),
+      ),
       null,
     );
-    return result ? { name: result.name || name, location: result.location || '' } : null;
+    if (!result || result.linked === false) return null;
+    return { name: result.name || name, location: result.location || '' };
   }
 
   if (window.showSaveFilePicker) {
@@ -207,7 +215,11 @@ export async function saveToSourceFile({ name, bytes, mime }) {
     ),
     null,
   );
-  return { linked: !!result?.linked, name: result?.name || name, location: result?.location || '' };
+  return {
+    linked: !!result?.linked,
+    name: result?.name || name,
+    location: result?.location || '',
+  };
 }
 
 /**
@@ -229,6 +241,59 @@ export async function saveDeviceFileAs({ name, bytes, mime, uri = '' }) {
   return { name: result.name || name, location: result.location || '' };
 }
 
+/**
+ * Où se trouve un fichier déjà enregistré, tel que le système le nomme :
+ * « Documents/Rapport.docx ». Vide quand le fichier n'a pas encore
+ * d'emplacement — c'est alors qu'il faut demander où l'enregistrer.
+ */
+export function savedPathOf(name) {
+  const native = host();
+  try {
+    return String(native?.sourcePath?.(String(name || '')) || '');
+  } catch {
+    return '';
+  }
+}
+
+/**
+ * Partager un fichier par la feuille de partage du système : courriel,
+ * messagerie, Drive, Bluetooth — les applications installées sur l'appareil.
+ * Sur ordinateur, le partage du navigateur sert de repli.
+ */
+export function canShareFiles() {
+  const native = host();
+  return !!(native?.shareFile || (navigator?.canShare && navigator?.share));
+}
+
+/**
+ * Exporter : la feuille de destination du système s'ouvre, et le fichier est
+ * écrit là où la personne choisit — dans le dossier de son choix, sous le nom
+ * de son choix. L'emplacement n'est pas retenu : un export n'est pas le
+ * fichier de travail, et la sauvegarde suivante doit rester celle du document.
+ *
+ * @returns {Promise<{name: string, location: string}|null>} null si annulé
+ */
+export async function exportDeviceFile({ name, bytes, mime }) {
+  const native = host();
+  if (native?.saveFile) {
+    const result = safeJson(
+      await native.saveFile(
+        JSON.stringify({
+          name,
+          mime: mime || 'application/octet-stream',
+          choose: true,
+          remember: false,
+          bytes: bytesToBase64(bytes),
+        }),
+      ),
+      null,
+    );
+    if (!result || result.linked === false) return null;
+    return { name: result.name || name, location: result.location || '' };
+  }
+  return saveDeviceFile({ name, bytes, mime, choose: true });
+}
+
 /** Le nom sous lequel un fichier importé garde son original sur l'appareil. */
 export function hasSourceFile(name) {
   const native = host();
@@ -243,10 +308,13 @@ export function hasSourceFile(name) {
 export async function shareFile({ name, bytes, mime }) {
   const native = host();
   if (native?.shareFile) {
-    await native.shareFile(
-      JSON.stringify({ name, mime: mime || 'application/octet-stream', bytes: bytesToBase64(bytes) }),
+    const answer = safeJson(
+      await native.shareFile(
+        JSON.stringify({ name, mime: mime || 'application/octet-stream', bytes: bytesToBase64(bytes) }),
+      ),
+      null,
     );
-    return true;
+    return answer?.shared !== false;
   }
   if (navigator.canShare) {
     const file = new File([bytes], name, { type: mime || 'application/octet-stream' });

@@ -80,14 +80,16 @@ dom.window.NemesisHost = {
   saveToSource: (json) => {
     const args = JSON.parse(json);
     ecrits.push({ name: args.name, taille: args.bytes.length });
-    return JSON.stringify({ linked: true, name: args.name, location: args.name });
+    return JSON.stringify({ linked: true, name: args.name, location: `Documents/${args.name}` });
   },
   saveFileAs: (uri, json) => {
     const args = JSON.parse(json);
     feuilles.push({ name: args.name, uri });
-    return JSON.stringify({ linked: true, name: args.name, location: args.name });
+    return JSON.stringify({ linked: true, name: args.name, location: `Documents/${args.name}` });
   },
   hasSource: (name) => name === 'rapport.docx',
+  sourcePath: (name) => (name === 'rapport.docx' ? 'Documents/rapport.docx' : ''),
+  savedFiles: () => JSON.stringify([{ name: 'rapport.docx', location: 'Documents/rapport.docx' }]),
 };
 
 const { installLocalSdk, nemesisLocalSdk } = await import('../src/shared/local-sdk.js');
@@ -122,12 +124,13 @@ console.log('\nEnregistrer sous demande une destination');
 console.log('\nChaque format retrouve son dossier');
 {
   const { readdir } = nemesisLocalSdk.fs;
+  const avant2 = feuilles.length;
   await nemesisLocalSdk.ui.showSaveFilePicker(new Blob(['a,b\n1,2']), 'Tableau.csv');
-  const feuillesCsv = await readdir('Spreadsheets').catch(() => []);
-  check(feuillesCsv.some((f) => f.name === 'Tableau.csv'), 'un .csv va dans les classeurs, pas dans les documents');
-  await nemesisLocalSdk.ui.showSaveFilePicker(new Blob(['x']), 'Diapos.pdf');
-  const docs = await readdir('Documents').catch(() => []);
-  check(docs.some((f) => f.name === 'Diapos.pdf'), 'un PDF exporté reste un document');
+  check(feuilles.length === avant2 + 1, 'une feuille s’ouvre pour un classeur');
+  check(feuilles.at(-1)?.name === 'Tableau.csv', 'le classeur garde son extension');
+  const written = await nemesisLocalSdk.ui.showSaveFilePicker(new Blob(['x']), 'Diapos.pdf');
+  check(written?.path === 'Documents/Diapos.pdf', 'le chemin rendu est celui du système');
+  check(written?.location === 'Documents/Diapos.pdf', 'l’interface sait où le fichier est allé');
 }
 
 console.log(`\n${ok} réussite(s), ${echecs.length} échec(s)`);

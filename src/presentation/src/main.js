@@ -2603,7 +2603,14 @@ async function saveCloud(
   // Autosave and its retries never open it: a presentation without a file
   // waits, in its draft, for a Save. The dialog is not kept in the queue,
   // since it may never answer.
-  if (!chosen && !target.path && cloud.asksWhereToSave()) {
+  if (
+    !chosen &&
+    !target.path &&
+    cloud.asksWhereToSave() &&
+    !cloud.fileHasPlace(
+      `${cleanName(target.name, { stripExtension: false, maxLength: Infinity })}.pptx`,
+    )
+  ) {
     if (!explicit) return false;
     return cloud.oneDialog(`first:${target.id}`, async () => {
       const rev = revision;
@@ -2901,6 +2908,8 @@ async function saveAsNewFile(target) {
 async function saveCopy() {
   const target = doc;
   if (!target) return;
+  // « Enregistrer une copie » demande toujours son emplacement : c'est une
+  // copie, pas le fichier de travail.
   if (cloud.asksWhereToSave())
     return cloud.oneDialog(`copy:${target.id}`, () => copyOf(target, true));
   return copyOf(target, false);

@@ -721,8 +721,10 @@ export class Doc extends EventTarget {
     }
     // A new file goes where the user puts it, which an AutoSave or a retry would ask unbidden: the edits wait in
     // this browser's draft for Save, as they wait with AutoSave off.
-    const asked = this.asksWhereToSave;
-    if (asked && auto) return false;
+    // Un fichier qui a déjà un emplacement sur l'appareil n'est pas un
+    // nouveau fichier : il s'écrit chez lui, AutoSave compris. La feuille de
+    // destination ne s'ouvre que pour un fichier qui n'en a pas encore.
+    const asked = this.asksWhereToSave && !P.fileHasPlace?.(this.name);
     try {
       // A failed check cannot establish that overwriting is safe. Keep the
       // edits dirty and use the normal save-error/retry path in that case.

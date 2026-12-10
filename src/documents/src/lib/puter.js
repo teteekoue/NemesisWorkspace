@@ -1,4 +1,4 @@
-import { isNative } from '../../../shared/bridge.js';
+import { isNative, exportDeviceFile, savedPathOf, hasSourceFile, shareFile as shareDeviceFile } from '../../../shared/bridge.js';
 
 /**
  * Everything the app asks of Puter, in one place, so the rest of the code
@@ -326,6 +326,20 @@ export function asksWhereToSave() {
   return isApp() && canSaveFiles();
 }
 
+/**
+ * Ce document a-t-il déjà un emplacement sur l'appareil ? Un document rouvert
+ * depuis l'accueil y est réécrit directement ; seul un document qui n'en a
+ * pas encore fait ouvrir la feuille de destination.
+ */
+export function fileHasPlace(name) {
+  return hasSourceFile(name);
+}
+
+/** Où se trouve un document enregistré, tel que le système le nomme. */
+export function placeOf(name) {
+  return savedPathOf(name);
+}
+
 /** How long after the dialog is asked for a key or click can still reach this window before the desktop covers it. */
 export const DIALOG_COVER_MS = 1000;
 /** How long after the dialog is asked a "focus" from the desktop may still be one it sent before it put the dialog up. */
@@ -489,6 +503,20 @@ export function onLaunchedWithItems(handler) {
 
 /** Browser download of a Blob to this device, in the Puter desktop too: every export and download goes this way. */
 export function downloadBlob(blob, filename) {
+  // Dans l'application installée, un export passe par la feuille de
+  // destination d'Android : la personne voit ses dossiers et choisit où le
+  // fichier va. Hors de l'application, le téléchargement du navigateur reste
+  // le geste attendu.
+  if (isNative()) {
+    return (async () => {
+      const bytes = new Uint8Array(await blob.arrayBuffer());
+      return exportDeviceFile({
+        name: filename,
+        bytes,
+        mime: blob.type || 'application/octet-stream',
+      }).catch(() => null);
+    })();
+  }
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;

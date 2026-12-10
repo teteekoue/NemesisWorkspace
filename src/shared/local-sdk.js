@@ -19,7 +19,7 @@
  *   <script src="/shared/local-sdk.js"></script>
  */
 
-import { pickDeviceFiles, saveDeviceFile, saveDeviceFileAs, saveToSourceFile, hasSourceFile, bytesToBase64, shareFile, openExternal, isNative } from './bridge.js';
+import { pickDeviceFiles, saveDeviceFile, saveDeviceFileAs, saveToSourceFile, hasSourceFile, savedPathOf, canShareFiles, bytesToBase64, shareFile, openExternal, isNative } from './bridge.js';
 import { activeProvider, aiIsConfigured, getAiConfig } from './config.js';
 import { chat as aiChat } from './ai.js';
 import { maybeBackup } from './backups.js';
@@ -269,10 +269,10 @@ function withSuffix(name, attempt) {
  * d'original à mettre à jour et la réponse le dit.
  */
 async function writeOriginal(name, blob) {
-  if (!isNative() || !hasSourceFile(name)) return false;
+  if (!isNative() || !hasSourceFile(name)) return null;
   const bytes = new Uint8Array(await blob.arrayBuffer());
   const result = await saveToSourceFile({ name, bytes, mime: mimeFor(name) });
-  return !!result?.linked;
+  return result?.linked ? result : null;
 }
 
 /**
@@ -337,8 +337,9 @@ async function writePath(asked, data, options = {}) {
   // c'est lui que la personne rouvrira, pas la copie rangée ici. Une
   // écriture en retour refusée ne fait pas échouer l'enregistrement — la
   // copie de l'application, elle, est bien à jour.
+  let original = null;
   if (!options.skipSourceWrite) {
-    await writeOriginal(meta.name, blob).catch(() => {});
+    original = await writeOriginal(meta.name, blob).catch(() => null);
   }
 
   // Une copie datée, sur place, pour que la perte d'un fichier ne soit jamais
@@ -349,7 +350,57 @@ async function writePath(asked, data, options = {}) {
       maybeBackup(target).catch(() => {});
     }, 0);
   }
-  return publicItem(meta, asked);
+  // Le chemin que l'interface affiche : celui du système quand le fichier y a
+  // été enregistré, sinon son chemin dans l'application.
+  const item = publicItem(meta, asked);
+  item.location = original?.location || pathOfItem(meta);
+  return item;
+}
+
+/**
+ * Le chemin lisible d'un fichier rangé dans l'application, pour les fichiers
+ * qui n'ont pas encore d'emplacement sur l'appareil.
+ */
+function pathOfItem(meta) {
+  const known = savedPathOf(meta.name);
+  if (known) return known;
+  return meta.path.replace(/^\/user\//, '');
+}
+
+/** Le chemin lisible d'un fichier : celui du système, sinon celui du dossier. */
+function locationOf(asked) {
+  const path = resolvePath(asked);
+  const known = savedPathOf(baseName(path));
+  if (known) return known;
+  return path.replace(/^\/user\//, '');
+}
+
+/** Les fichiers dont l'emplacement sur l'appareil est connu, par leur nom. */
+function knownPlaces() {
+  const native = globalThis.NemesisHost;
+  try {
+    const raw = native?.savedFiles?.();
+    const list = typeof raw === 'string' ? JSON.parse(raw) : raw;
+    return Array.isArray(list) ? list : [];
+  } catch {
+    return [];
+  }
+}
+
+/** Les fichiers que l'application a déjà enregistrés sur l'appareil. */
+function listKnownPlaces() {
+  return knownPlaces()
+    .filter((item) => item && item.name)
+    .map((item) => ({
+      name: String(item.name),
+      path: String(item.location || item.name),
+      location: String(item.location || item.name),
+      uid: `file:${item.name}`,
+      modified: nowSeconds(),
+      mime: mimeFor(item.name),
+      read: () => fsApi.read(item.location || item.name),
+      write: (data, options) => fsApi.write(item.location || item.name, data, options),
+    }));
 }
 
 const fsApi = {
@@ -357,6 +408,12 @@ const fsApi = {
   async readdir(asked = '.') {
     const path = resolvePath(asked);
     const meta = await readMeta(path);
+    if (!meta && path === APP_ROOT) {
+      // Le dossier de l'application sans fichier à lui : les fichiers
+      // enregistrés sur l'appareil y sont listés, pour qu'aucun ne disparaisse
+      // de l'écran d'accueil.
+      return listKnownPlaces();
+    }
     if (!meta) throw notFound(asked);
     if (!meta.isDir) throw notDirectory(asked);
     // Chaque entrée est annoncée avec son propre chemin : le chemin demandé
@@ -365,9 +422,11 @@ const fsApi = {
     const relative = askedText && !askedText.startsWith('/') && !askedText.startsWith('~') && askedText !== '.';
     return (await allMeta())
       .filter((item) => dirName(item.path) === path)
-      .map((item) =>
-        publicItem(item, relative ? `${askedText.replace(/\/+$/, '')}/${item.name}` : item.path),
-      );
+      .map((item) => {
+        const entry = publicItem(item, relative ? `${askedText.replace(/\/+$/, '')}/${item.name}` : item.path);
+        entry.location = locationOf(entry.path);
+        return entry;
+      });
   },
 
   /** Lire un fichier (Blob). */
@@ -379,6 +438,19 @@ const fsApi = {
     const blob = await readBlob(path);
     if (!blob) return new Blob([], { type: mimeFor(meta.name) });
     return blob.type ? blob : new Blob([blob], { type: mimeFor(meta.name) });
+  },
+
+  /**
+   * Écrire sans rien demander.
+   *
+   * La sauvegarde d'un fichier neuf passe par la feuille de destination du
+   * système, qui écrit elle-même. Si elle n'a pas écrit — un fichier ouvert
+   * depuis l'appareil mais jamais enregistré ici, par exemple — le fichier
+   * rejoint le dossier de son format dans l'application, plutôt que d'être
+   * perdu ou de rouvrir une seconde feuille.
+   */
+  async writeQuietly(asked, data, options = {}) {
+    return writePath(asked, data, options);
   },
 
   write(asked, data, options) {
@@ -409,7 +481,9 @@ const fsApi = {
     const path = resolvePath(target);
     const meta = await readMeta(path);
     if (!meta) throw notFound(target);
-    return publicItem(meta, target);
+    const entry = publicItem(meta, target);
+    entry.location = locationOf(entry.path);
+    return entry;
   },
 
   /** Supprimer un fichier, ou un dossier avec `{ recursive: true }`. */
@@ -650,20 +724,36 @@ async function showSaveFilePicker(data, suggestedName = 'Fichier') {
   const bytes = new Uint8Array(
     await (data instanceof Blob ? data.arrayBuffer() : blobOf(data, name).arrayBuffer()),
   );
+
+  // Dans l'application installée, seule la feuille du système compte : c'est
+  // elle qui écrit le fichier, à l'endroit choisi, et son chemin revient pour
+  // que l'interface l'affiche. Une feuille refermée n'écrit rien.
+  if (isNative()) {
+    const written = await saveDeviceFileAs({
+      name,
+      bytes,
+      mime: mimeFor(name),
+    }).catch(() => null);
+    if (!written) return undefined;
+    return {
+      // Le chemin rendu est celui du fichier sur l'appareil : « Documents/… ».
+      path: written.location || written.name,
+      name: written.name,
+      location: written.location || '',
+      uid: null,
+      modified: nowSeconds(),
+    };
+  }
+
   const item = await writePath(`${folderFor(name)}/${name}`, new Blob([bytes], { type: mimeFor(name) }), {
     overwrite: false,
     dedupeName: true,
     createMissingParents: true,
-    // L'original est écrit par la feuille ci-dessous, à l'endroit choisi.
-    skipSourceWrite: true,
   });
-  // La feuille de destination du système : le dossier choisi devient celui du
-  // fichier, et les sauvegardes suivantes y retournent sans rien demander.
-  const written = await chooseAndWrite(item.name, new Blob([bytes], { type: mimeFor(item.name) }))
-    .catch(() => null);
   return {
     path: item.path,
-    name: written?.name || item.name,
+    name: item.name,
+    location: item.location || '',
     uid: item.uid,
     modified: item.modified,
   };
@@ -829,8 +919,15 @@ const hostingApi = {
 /* ================================================================== */
 
 export const nemesisLocalSdk = {
-  /** Un profil local, jamais un compte distant. */
-  env: 'web',
+  /**
+   * Un profil local, jamais un compte distant. Dans l'application installée,
+   * l'environnement est celui d'une application de bureau : le premier
+   * enregistrement d'un fichier demande où le mettre, et les suivants
+   * écrivent dans ce même fichier — comme un traitement de texte.
+   */
+  get env() {
+    return isNative() ? 'app' : 'web';
+  },
   authToken: 'nemesis-local',
   appID: 'nemesisworkspace',
   fs: fsApi,

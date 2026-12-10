@@ -15,6 +15,7 @@
  */
 
 import { optionState } from './option-state.js';
+import { isNative, exportDeviceFile, hasSourceFile } from '../../../shared/bridge.js';
 import { IMPORT_EXTENSIONS } from '../core/filetypes.js';
 import { trackEvent, trackExport } from './analytics.js';
 import { t, compareText } from '../i18n/index.js';
@@ -438,6 +439,14 @@ export async function pickFile({ accept = IMPORT_EXTENSIONS } = {}) {
  * Is a new file saved where the user picks it, in Puter's Save dialog? Inside the desktop, yes: a relative
  * path lands in the app's own data folder, which the user never sees. On the open web the app folder stands.
  */
+/**
+ * Ce fichier a-t-il déjà un emplacement sur l'appareil ? Un fichier rouvert
+ * depuis l'accueil y est réécrit, sans demander une destination.
+ */
+export function fileHasPlace(name) {
+  return hasSourceFile(name);
+}
+
 export function asksWhereToSave() {
   return isApp() && canSaveFiles();
 }
@@ -812,6 +821,18 @@ export function isDirItem(item) {
 
 /** Browser download of a Blob: to this device, inside Puter too. */
 export function downloadBlob(blob, filename) {
+  // Dans l'application installée, l'export ouvre la feuille de destination
+  // d'Android : le dossier et le nom sont choisis par la personne.
+  if (isNative()) {
+    return (async () => {
+      const bytes = new Uint8Array(await blob.arrayBuffer());
+      return exportDeviceFile({
+        name: filename,
+        bytes,
+        mime: blob.type || 'application/octet-stream',
+      }).catch(() => null);
+    })();
+  }
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;

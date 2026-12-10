@@ -691,6 +691,9 @@ export class Doc extends EventTarget {
    * with no file of its own, or a template or other non-docx source whose edits go to a fresh .docx.
    */
   _needsPlace() {
+    // Un document qui a déjà un emplacement sur l'appareil n'est pas un
+    // nouveau document : il s'écrit chez lui, à chaque sauvegarde.
+    if (P.fileHasPlace?.(this.name)) return false;
     return (!this.path || !this.isDocxPath) && P.asksWhereToSave();
   }
 
