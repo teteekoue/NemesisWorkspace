@@ -15,7 +15,7 @@
  */
 
 import { optionState } from './option-state.js';
-import { isNative, exportDeviceFile, hasSourceFile } from '../../../shared/bridge.js';
+import { isNative, exportDeviceFile, hasSourceFile, shareFile as shareDeviceFile } from '../../../shared/bridge.js';
 import { IMPORT_EXTENSIONS } from '../core/filetypes.js';
 import { trackEvent, trackExport } from './analytics.js';
 import { t, compareText } from '../i18n/index.js';
@@ -447,8 +447,13 @@ export function fileHasPlace(name) {
   return hasSourceFile(name);
 }
 
+/** L'application installée : les fichiers passent par le système Android. */
+export function opensSystemSheets() {
+  return isNative();
+}
+
 export function asksWhereToSave() {
-  return isApp() && canSaveFiles();
+  return canSaveFiles();
 }
 
 /**
@@ -843,4 +848,18 @@ export function downloadBlob(blob, filename) {
   a.remove();
   trackExport(filename, 'browser');
   setTimeout(() => URL.revokeObjectURL(url), 10000);
+}
+
+/**
+ * Partager un classeur : le fichier est envoyé par la feuille de partage
+ * d'Android — courriel, messagerie, Drive, Bluetooth.
+ */
+export async function shareWorkbook(blob, name) {
+  if (!isNative()) return false;
+  const bytes = new Uint8Array(await blob.arrayBuffer());
+  return shareDeviceFile({
+    name,
+    bytes,
+    mime: blob.type || 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  });
 }

@@ -1,5 +1,5 @@
 import { cleanName, MIME, validateImportSize } from "./model.js";
-import { isNative, exportDeviceFile, hasSourceFile, savedPathOf } from "../../shared/bridge.js";
+import { isNative, exportDeviceFile, hasSourceFile, savedPathOf, shareFile as shareDeviceFile } from "../../shared/bridge.js";
 export const FOLDER = "Presentations";
 const sdk = () => {
   if (!globalThis.puter)
@@ -200,7 +200,7 @@ export async function saveFileAs(blob, suggestedName) {
 // Inside the Puter desktop a presentation's first file, and a copy, go where
 // the person chooses in Puter's Save dialog. Elsewhere they go to the app's
 // Presentations folder, a relative path the SDK keeps under the app's data.
-export const asksWhereToSave = () => isApp() && canSaveFiles();
+export const asksWhereToSave = () => canSaveFiles();
 // Une présentation qui a déjà un emplacement sur l'appareil s'écrit chez elle,
 // à chaque sauvegarde ; seule une présentation sans emplacement fait choisir
 // où la mettre.
@@ -409,4 +409,15 @@ function aiError(e) {
     (typeof e === "string" ? e : "") ||
     "The AI did not answer.";
   return Object.assign(new Error(message), { code: inner?.code || e?.code });
+}
+
+// Partager une présentation : la feuille de partage d'Android s'ouvre avec le
+// fichier .pptx, et la personne choisit l'application qui l'envoie.
+export async function sharePresentation(bytes, name) {
+  if (!isNative()) return false;
+  return shareDeviceFile({
+    name,
+    bytes: new Uint8Array(bytes),
+    mime: MIME,
+  });
 }

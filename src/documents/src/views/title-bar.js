@@ -217,10 +217,14 @@ export function createTitleBar({ w, c, a, local, title, status, account, menus, 
   const comments = w.toggleReviewingPane ? el('button.ed-pill.ed-comments-button', { type: 'button', 'aria-label': 'Comments', title: 'Comments and changes', 'aria-pressed': 'false',
     onclick: () => w.toggleReviewingPane() }, commandIconEl('comment', 16)) : null;
   comments?.addEventListener('mousedown', e => e.preventDefault());
+  // Partager envoie le fichier par les applications de l'appareil ; la liste
+  // des autres façons ne s'ouvre que là où ce partage n'existe pas.
   const shareItems = w.shareItems;
-  const share = shareItems ? el('button.ed-pill.ed-share', { type: 'button', 'aria-haspopup': 'menu', 'aria-label': 'Share', title: 'Share',
+  const share = w.shareDocument ? el('button.ed-pill.ed-share', { type: 'button', 'aria-label': 'Share', title: 'Share',
+    onclick: () => w.shareDocument() },
+  commandIconEl('share', 16), el('span.ed-pill-label', {}, 'Share')) : (shareItems ? el('button.ed-pill.ed-share', { type: 'button', 'aria-haspopup': 'menu', 'aria-label': 'Share', title: 'Share',
     onclick: e => openMenu({ anchor: share, label: 'Share', minWidth: 240, align: 'end', pointer: !!e.detail, onClose: e.detail ? focusEditor : null, items: shareItems() }) },
-  commandIconEl('share', 16), el('span.ed-pill-label', {}, 'Share'), el('span.ribbon-caret', { 'aria-hidden': 'true' })) : null;
+  commandIconEl('share', 16), el('span.ed-pill-label', {}, 'Share'), el('span.ribbon-caret', { 'aria-hidden': 'true' })) : null);
 
   const left = el('div.ed-title-left', {}, autosave, quick, customize, menubar.el, allMenus);
   const middle = el('div.canvas-title-wrap', {}, title, details, status);

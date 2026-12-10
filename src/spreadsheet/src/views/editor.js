@@ -163,7 +163,7 @@ import { formatValue, todaySerial, formatDate, fontStack, indentWidth, parseInpu
 import { stepCodeDecimals } from '../core/numfmt.js';
 import { maxLineWidth, cellLayoutText, tabularDigits, heightForLines } from '../core/textfit.js';
 import { toDelimited, parseClipboard, parseDelimited } from '../core/tsv.js';
-import { detectDelimiter, workbookFromFile, rangeToCsv, CSV_MIME } from '../core/io.js';
+import { detectDelimiter, workbookFromFile, workbookToXlsx, rangeToCsv, CSV_MIME } from '../core/io.js';
 import { cellsToHtml, copyMergeLayout, parseHtmlClipboard, cellsFromHtmlRows, isOwnHtmlClipboard } from '../core/clipboard.js';
 import { eachStoredCell, lineSpan } from '../core/sparse-range.js';
 import { MAX_ROWS, MAX_COLS, MIN_COL_WIDTH, MAX_COL_WIDTH, MIN_ROW_HEIGHT, MAX_ROW_HEIGHT, cellFromInput, safeLinkUrl, objectNoun } from '../core/workbook.js';
@@ -3125,6 +3125,17 @@ export function editorView({ doc, goHome = null, goWorkspace = null, openPath, n
         return;
       }
       case 'share': {
+        // Dans l'application installée, Partager envoie le fichier par les
+        // applications de l'appareil : le classeur est d'abord enregistré,
+        // puis la feuille de partage d'Android s'ouvre.
+        if (P.opensSystemSheets()) {
+          if (!grid.editing || grid.commitEdit()) {
+            const blob = await workbookToXlsx(wb);
+            await P.shareWorkbook(blob, P.ensureXlsx(P.sanitizeName(doc.name) || 'Classeur'));
+          }
+          keepFocus();
+          return;
+        }
         // Someone a shared workbook was shared with has no file to save first: the dialog shows the live workbook's part.
         const member = room && !doc.path;
         if (member ? grid.editing && !grid.commitEdit() : !await savedForSharing()) return;

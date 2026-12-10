@@ -787,6 +787,12 @@ const uiApi = {
     console.info(`[Nemesis] ${title}\n${message}`);
     return true;
   },
+  /** Partager : pour un fichier, la feuille de partage d'Android. */
+  async shareFile(blob, name) {
+    if (!isNative()) return false;
+    const bytes = new Uint8Array(await blob.arrayBuffer());
+    return shareFile({ name, bytes, mime: blob.type || mimeFor(name) });
+  },
   async share({ title, text, url } = {}) {
     if (navigator.share) {
       try {
@@ -919,15 +925,8 @@ const hostingApi = {
 /* ================================================================== */
 
 export const nemesisLocalSdk = {
-  /**
-   * Un profil local, jamais un compte distant. Dans l'application installée,
-   * l'environnement est celui d'une application de bureau : le premier
-   * enregistrement d'un fichier demande où le mettre, et les suivants
-   * écrivent dans ce même fichier — comme un traitement de texte.
-   */
-  get env() {
-    return isNative() ? 'app' : 'web';
-  },
+  /** Un profil local, jamais un compte distant. */
+  env: 'web',
   authToken: 'nemesis-local',
   appID: 'nemesisworkspace',
   fs: fsApi,

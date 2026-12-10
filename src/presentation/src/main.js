@@ -7569,6 +7569,21 @@ function fileMenu(anchor) {
         icon: "o:exportFile",
         onSelect: run(() => fileTools.openExportDialog()),
       },
+      {
+        // Partager : la présentation est envoyée par les applications de
+        // l'appareil, par la feuille de partage d'Android.
+        label: "Share",
+        icon: "share",
+        onSelect: run(async () => {
+          const target = doc;
+          if (!target) return;
+          const bytes = await P.savePresentation(target.pres);
+          await cloud.sharePresentation(
+            bytes,
+            `${cleanName(target.name, { stripExtension: false, maxLength: Infinity })}.pptx`,
+          );
+        }),
+      },
       { label: "Rename", icon: "Pencil", onSelect: run(renameDoc) },
       {
         label: "Close",

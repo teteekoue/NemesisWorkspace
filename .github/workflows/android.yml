@@ -38,8 +38,8 @@ concurrency:
 env:
   NODE_VERSION: '22'
   JAVA_VERSION: '17'
-  VERSION_NAME: ${{ github.event.inputs.versionName || '1.0.3' }}
-  VERSION_CODE: ${{ github.event.inputs.versionCode || '4' }}
+  VERSION_NAME: ${{ github.event.inputs.versionName || '1.0.4' }}
+  VERSION_CODE: ${{ github.event.inputs.versionCode || '5' }}
 
 jobs:
   build:

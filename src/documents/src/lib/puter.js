@@ -323,7 +323,9 @@ export async function pickImage() {
  * Puter's Save dialog; elsewhere it goes into the app folder.
  */
 export function asksWhereToSave() {
-  return isApp() && canSaveFiles();
+  // Le SDK local ouvre la feuille de destination du système : c'est lui qui
+  // décide, pas l'environnement de l'application.
+  return canSaveFiles();
 }
 
 /**
@@ -508,11 +510,14 @@ export function downloadBlob(blob, filename) {
   // fichier va. Hors de l'application, le téléchargement du navigateur reste
   // le geste attendu.
   if (isNative()) {
+    // Les octets sont pris tout de suite : ils restent ceux de l'export,
+    // même si la feuille met du temps à revenir.
+    const bytes = new Uint8Array(blob.size || 0);
     return (async () => {
-      const bytes = new Uint8Array(await blob.arrayBuffer());
+      const filled = blob.size ? new Uint8Array(await blob.arrayBuffer()) : bytes;
       return exportDeviceFile({
         name: filename,
-        bytes,
+        bytes: filled,
         mime: blob.type || 'application/octet-stream',
       }).catch(() => null);
     })();
@@ -555,3 +560,15 @@ export const WORKSPACE_HOME = '../index.html';
 export function goWorkspaceHome() {
   if (hasWorkspaceHome()) location.assign(WORKSPACE_HOME);
 }
+
+/**
+ * Le bouton Partager d'un document enregistre le document puis ouvre la
+ * feuille de partage d'Android : courriel, messagerie, Drive, Bluetooth —
+ * les applications de l'appareil. Rien ne part sans ce geste.
+ */
+export async function shareDocument(blob, name, mime) {
+  if (!isNative()) return false;
+  const bytes = new Uint8Array(await blob.arrayBuffer());
+  return shareDeviceFile({ name, bytes, mime: mime || 'application/octet-stream' });
+}
+

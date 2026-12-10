@@ -363,6 +363,20 @@ export function editorView({ doc, goHome, goWorkspace = null, newDoc, importFile
       if (local) renderStatus('Downloaded', 'download');
     } catch (e) { error(e); }
   };
+  /**
+   * Partager : le document est d'abord enregistré, puis envoyé par la feuille
+   * de partage d'Android — les applications installées sur l'appareil.
+   */
+  const shareNow = async () => {
+    try {
+      await ready;
+      if (!engine || failed || destroyed) return;
+      engine.finishComposition();
+      const blob = pkg.readOnly ? doc.blob : engine.export(pkg);
+      const name = P.ensureDocx(title.value || 'Untitled document');
+      await P.shareDocument(blob, name, blob.type || 'application/vnd.openxmlformats-officedocument.wordprocessingml.document');
+    } catch (e) { error(e); }
+  };
   const save = async () => {
     if (pkg?.readOnly) return download();
     if (local) return download();
@@ -1043,6 +1057,7 @@ export function editorView({ doc, goHome, goWorkspace = null, newDoc, importFile
     renameDocument: cloud ? () => { title.focus(); title.select(); } : null,
     versionHistory: cloud && versioning.enabled ? () => backstage.open('info', { scrollTo: 'bs-versions' }) : null,
     publishWeb: cloud && publishing.enabled && P.canHost() ? () => backstage.open('share') : null,
+    shareDocument: () => shareNow(),
     shareItems: cloud ? () => [
       ...(publishing.enabled && P.canHost() ? [{ label: 'Publish to the Web…', icon: 'share', disabled: !engine || failed, onSelect: () => backstage.open('share') }] : []),
       { label: 'Send a Copy (.docx)', icon: 'download', disabled: !engine || failed, onSelect: download },
