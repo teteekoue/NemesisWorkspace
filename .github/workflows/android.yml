@@ -482,8 +482,12 @@ jobs:
           # retrouvé après un redémarrage, pas seulement en mémoire.
           $ADB shell am force-stop com.nemesisworkspace.app || true
           sleep 3
+          # Une intention neuve, pour que la phase demandée soit bien celle-ci.
           $ADB shell am start -W -n com.nemesisworkspace.app/.MainActivity \
-            --es nemesis-selftest rewrite >/dev/null || true
+            -a android.intent.action.VIEW --es nemesis-selftest rewrite >/dev/null || true
+          # Ce que l'application a reçu, et ce qu'elle en a fait.
+          sleep 15
+          $ADB logcat -d | grep -F "autotest :" | tail -4 | cut -c1-200 || true
           REWRITE=""
           for i in $(seq 1 12); do
             REWRITE=$($ADB logcat -d | grep -F "réécrit :" | tail -1)

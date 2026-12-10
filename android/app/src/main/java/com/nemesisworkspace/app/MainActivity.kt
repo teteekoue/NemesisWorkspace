@@ -86,6 +86,8 @@ class MainActivity : AppCompatActivity() {
     private var saveMime = "application/octet-stream"
     private var saveName = "Document"
     private var saveReservedFor = ""
+    /** La phase d'autotest déjà exécutée par ce lancement. */
+    private var selfTestRan = ""
 
     /* Un export n'est pas le fichier de travail : écrire un PDF ou une copie
        ne doit pas détourner les sauvegardes suivantes vers cet export. */
@@ -667,6 +669,12 @@ class MainActivity : AppCompatActivity() {
      *   il est réécrit à l'endroit déjà choisi.
      */
     private fun runSaveSelfTest(phase: String) {
+        // Chaque phase s'exécute une fois par lancement, jamais en boucle.
+        if (phase == selfTestRan) {
+            Log.i(TAG, "autotest : phase $phase déjà exécutée")
+            return
+        }
+        selfTestRan = phase
         Thread {
             val name = "Nemesis autotest.docx"
             val bytes = Base64.encodeToString("autotest".toByteArray(), Base64.NO_WRAP)
@@ -710,8 +718,10 @@ class MainActivity : AppCompatActivity() {
 
     /** La phase d'autotest demandée par l'intention, ou null. */
     private fun selfTestPhase(): String? {
-        val asked = intent?.getStringExtra("nemesis-selftest") ?: return null
-        return if (asked == "true" || asked == "save") "save" else asked
+        val asked = intent?.getExtra("nemesis-selftest", String::class.java) ?: return null
+        val phase = if (asked == "true" || asked == "save") "save" else asked
+        Log.i(TAG, "autotest : phase demandée $phase")
+        return phase
     }
 
     /** Ce que l'interface doit savoir pour parler d'elle-même. */    /** Ce que l'interface doit savoir pour parler d'elle-même. */
