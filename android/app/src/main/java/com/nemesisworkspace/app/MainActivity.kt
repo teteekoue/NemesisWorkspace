@@ -718,7 +718,8 @@ class MainActivity : AppCompatActivity() {
 
     /** La phase d'autotest demandée par l'intention, ou null. */
     private fun selfTestPhase(): String? {
-        val asked = intent?.getExtra("nemesis-selftest", String::class.java) ?: return null
+        @Suppress("DEPRECATION")
+        val asked = intent?.getStringExtra("nemesis-selftest") ?: return null
         val phase = if (asked == "true" || asked == "save") "save" else asked
         Log.i(TAG, "autotest : phase demandée $phase")
         return phase
