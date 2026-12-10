@@ -674,7 +674,8 @@ class MainActivity : AppCompatActivity() {
                 "rewrite" -> {
                     // Aucune feuille ne doit s'ouvrir ici : le fichier a déjà
                     // son emplacement.
-                    Log.i(TAG, "autotest : réécriture du fichier déjà enregistré")
+                    Log.i(TAG, "autotest : réécriture demandée pour $name")
+                    Log.i(TAG, "autotest : emplacement connu = ${sourceUriFor(name)}")
                     val answer = Host().saveFile(
                         JSONObject()
                             .put("name", name)
