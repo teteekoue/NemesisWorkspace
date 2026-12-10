@@ -442,7 +442,7 @@ jobs:
           $ADB logcat -d | grep -E "NemesisWorkspace|documentsui|DocumentsUI|AndroidRuntime" | tail -12 | cut -c1-200 || true
           WROTE=""
           for i in $(seq 1 10); do
-            WROTE=$($ADB logcat -d | grep -F "enregistré :" | tail -1)
+            WROTE=$($ADB logcat -d | grep -F "autotest : réponse" | grep -F '"linked":true' | tail -1)
             [ -n "$WROTE" ] && break
             sleep 3
           done
@@ -459,7 +459,7 @@ jobs:
           fi
           echo "$WROTE"
           case "$WROTE" in
-            */*) echo "::notice::Le fichier est écrit par la feuille d'Android, avec son dossier." ;;
+            *location*) echo "::notice::Le fichier est écrit par la feuille d'Android, avec son dossier." ;;
             *) fail "la feuille d'Android n'a pas écrit le fichier" ;;
           esac
           $ADB exec-out screencap -p > verification/enregistre.png || true
@@ -475,8 +475,12 @@ jobs:
 
           # Et le même fichier se réécrit ensuite, sans rouvrir la feuille :
           # c'est le geste d'Office, et le chemin reste celui déjà choisi.
-          $ADB logcat -c || true || true
-          $ADB shell am start -n com.nemesisworkspace.app/.MainActivity \
+          $ADB logcat -c || true
+          # L'application est fermée puis relancée : l'emplacement doit être
+          # retrouvé après un redémarrage, pas seulement en mémoire.
+          $ADB shell am force-stop com.nemesisworkspace.app || true
+          sleep 3
+          $ADB shell am start -W -n com.nemesisworkspace.app/.MainActivity \
             --es nemesis-selftest rewrite >/dev/null || true
           REWRITE=""
           for i in $(seq 1 12); do
