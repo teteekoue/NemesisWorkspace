@@ -394,7 +394,7 @@ jobs:
           # « Enregistrer » ; le bouton Enregistrer de la feuille est tapé
           # comme le ferait une personne. Rien n'est simulé.
           $ADB shell am start -n com.nemesisworkspace.app/.MainActivity \
-            --ez nemesis-selftest true >/dev/null || fail "autotest : lancement impossible"
+            --es nemesis-selftest save >/dev/null || fail "autotest : lancement impossible"
           SHEET=""
           for i in $(seq 1 20); do
             FOCUS_SHEET=$($ADB shell dumpsys window | grep -m1 mCurrentFocus || true)
@@ -481,11 +481,20 @@ jobs:
           esac
           $ADB exec-out screencap -p > verification/enregistre.png || true
           $ADB logcat -d | grep -F "autotest :" | tail -2
+          # La feuille de partage s'est ouverte : on la referme.
+          for i in $(seq 1 8); do
+            FOCUS_SHARE=$($ADB shell dumpsys window | grep -m1 mCurrentFocus || true)
+            case "$FOCUS_SHARE" in
+              *ChooserActivity*) $ADB shell input keyevent KEYCODE_BACK; sleep 2 ;;
+              *) break ;;
+            esac
+          done
+
           # Et le même fichier se réécrit ensuite, sans rouvrir la feuille :
           # c'est le geste d'Office, et le chemin reste celui déjà choisi.
-          $ADB logcat -c || true
+          $ADB logcat -c || true || true
           $ADB shell am start -n com.nemesisworkspace.app/.MainActivity \
-            --ez nemesis-selftest true >/dev/null || true
+            --es nemesis-selftest rewrite >/dev/null || true
           REWRITE=""
           for i in $(seq 1 12); do
             REWRITE=$($ADB logcat -d | grep -F "réécrit :" | tail -1)

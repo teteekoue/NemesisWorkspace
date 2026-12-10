@@ -180,9 +180,7 @@ class MainActivity : AppCompatActivity() {
         })
 
         // Le seul chemin vers l'autotest : une intention de la construction.
-        if (intent?.getBooleanExtra("nemesis-selftest", false) == true) {
-            ui.postDelayed({ runSaveSelfTest() }, 8000)
-        }
+        selfTestPhase()?.let { phase -> ui.postDelayed({ runSaveSelfTest(phase) }, 8000) }
     }
 
     /* ------------------------------------------------------------------ */
@@ -416,8 +414,8 @@ class MainActivity : AppCompatActivity() {
         setIntent(intent)
         // Un second document ouvert pendant que l'application tourne.
         // Une relance de l'autotest sur une application déjà ouverte.
-        if (intent?.getBooleanExtra("nemesis-selftest", false) == true) {
-            ui.postDelayed({ runSaveSelfTest() }, 1200)
+        selfTestPhase()?.let { phase ->
+            ui.postDelayed({ runSaveSelfTest(phase) }, 1500)
             return
         }
         pendingIncoming = readIntent(intent) ?: return
@@ -660,31 +658,59 @@ class MainActivity : AppCompatActivity() {
      * Autotest de l'enregistrement, pour la construction de l'application.
      *
      * Il ne s'exécute que si l'intention porte `nemesis-selftest` : jamais
-     * pendant un usage normal. Il suit exactement le chemin d'un
-     * « Enregistrer » — la feuille de fichiers du système s'ouvre, le fichier
-     * y est écrit — et le journal dit ce qui s'est passé, ce que la
-     * construction vérifie sur l'émulateur.
+     * pendant un usage normal. Deux phases, comme dans un vrai travail :
+     *
+     * - `save` : un fichier neuf s'enregistre — la feuille de fichiers
+     *   d'Android s'ouvre, et le fichier y est écrit. Le partage suit, et sa
+     *   feuille s'ouvre.
+     * - `rewrite` : le même fichier s'enregistre de nouveau, sans feuille :
+     *   il est réécrit à l'endroit déjà choisi.
      */
-    private fun runSaveSelfTest() {
+    private fun runSaveSelfTest(phase: String) {
         Thread {
-            Log.i(TAG, "autotest : enregistrement d'un fichier neuf")
-            val answer = Host().saveFile(
-                JSONObject()
-                    .put("name", "Nemesis autotest.docx")
-                    .put("mime", mimeOf("autotest.docx"))
-                    .put("bytes", Base64.encodeToString("autotest".toByteArray(), Base64.NO_WRAP))
-                    .toString(),
-            )
-            Log.i(TAG, "autotest : réponse $answer")
-            val share = Host().shareFile(
-                JSONObject()
-                    .put("name", "Nemesis autotest.txt")
-                    .put("mime", "text/plain")
-                    .put("bytes", Base64.encodeToString("partage".toByteArray(), Base64.NO_WRAP))
-                    .toString(),
-            )
-            Log.i(TAG, "autotest : partage $share")
+            val name = "Nemesis autotest.docx"
+            val bytes = Base64.encodeToString("autotest".toByteArray(), Base64.NO_WRAP)
+            when (phase) {
+                "rewrite" -> {
+                    // Aucune feuille ne doit s'ouvrir ici : le fichier a déjà
+                    // son emplacement.
+                    Log.i(TAG, "autotest : réécriture du fichier déjà enregistré")
+                    val answer = Host().saveFile(
+                        JSONObject()
+                            .put("name", name)
+                            .put("mime", mimeOf(name))
+                            .put("bytes", bytes)
+                            .toString(),
+                    )
+                    Log.i(TAG, "autotest : réponse de la réécriture $answer")
+                }
+                else -> {
+                    Log.i(TAG, "autotest : enregistrement d'un fichier neuf")
+                    val answer = Host().saveFile(
+                        JSONObject()
+                            .put("name", name)
+                            .put("mime", mimeOf(name))
+                            .put("bytes", bytes)
+                            .toString(),
+                    )
+                    Log.i(TAG, "autotest : réponse $answer")
+                    val share = Host().shareFile(
+                        JSONObject()
+                            .put("name", "Nemesis autotest.txt")
+                            .put("mime", "text/plain")
+                            .put("bytes", Base64.encodeToString("partage".toByteArray(), Base64.NO_WRAP))
+                            .toString(),
+                    )
+                    Log.i(TAG, "autotest : partage $share")
+                }
+            }
         }.start()
+    }
+
+    /** La phase d'autotest demandée par l'intention, ou null. */
+    private fun selfTestPhase(): String? {
+        val asked = intent?.getStringExtra("nemesis-selftest") ?: return null
+        return if (asked == "true" || asked == "save") "save" else asked
     }
 
     /** Ce que l'interface doit savoir pour parler d'elle-même. */    /** Ce que l'interface doit savoir pour parler d'elle-même. */
